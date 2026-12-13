@@ -369,7 +369,11 @@ def keep_alive():
         print("keep_alive:", e)
 
 def main():
-    import threading
+    import asyncio, threading
+    try:
+        asyncio.get_event_loop()
+    except RuntimeError:
+        asyncio.set_event_loop(asyncio.new_event_loop())
     threading.Thread(target=keep_alive, daemon=True).start()
     if not BOT_TOKEN: raise SystemExit("اول BOT_TOKEN را در .env بگذار")
     app = Application.builder().token(BOT_TOKEN).build()
