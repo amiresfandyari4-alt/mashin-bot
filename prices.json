@@ -1,0 +1,14 @@
+{
+  "updated": "2026-12-13",
+  "note": "عددها به میلیون تومان. key باید داخل اسم آگهی باشه تا ارزش خرید حساب بشه.",
+  "items": [
+    {"key": "شاهین", "model": "شاهین G", "factory": 580, "market": 625},
+    {"key": "206", "model": "۲۰۶ تیپ ۲", "factory": 0, "market": 320},
+    {"key": "سورن", "model": "سورن پلاس", "factory": 450, "market": 485},
+    {"key": "تارا", "model": "تارا اتومات", "factory": 820, "market": 890},
+    {"key": "کوییک", "model": "کوییک R پلاس", "factory": 390, "market": 425},
+    {"key": "دنا", "model": "دنا پلاس", "factory": 700, "market": 760},
+    {"key": "پارس", "model": "پارس سال", "factory": 0, "market": 520},
+    {"key": "ریو", "model": "کیا ریو", "factory": 0, "market": 900}
+  ]
+}
