@@ -221,6 +221,152 @@ def fa(n):
         return str(n)
     return s.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
 
+# ---------- V10: قیمت کامل (عدد + حروف) ----------
+# ورودی فروشنده: 3100 یعنی 3100 میلیون = 3میلیاردو100میلیون
+# خروجی آگهی: ۳/۱۰۰/۰۰۰/۰۰۰ تومان (سه میلیارد و صد میلیون تومان)
+_ONES = ["", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه"]
+_TEENS = ["ده", "یازده", "دوازده", "سیزده", "چهارده", "پانزده", "شانزده", "هفده", "هجده", "نوزده"]
+_TENS = ["", "", "بیست", "سی", "چهل", "پنجاه", "شصت", "هفتاد", "هشتاد", "نود"]
+_HUNDS = ["", "صد", "دویست", "سیصد", "چهارصد", "پانصد", "ششصد", "هفتصد", "هشتصد", "نهصد"]
+
+def _under_1000_fa(n: int) -> str:
+    n = int(n or 0)
+    if n <= 0:
+        return ""
+    if n < 10:
+        return _ONES[n]
+    if n < 20:
+        return _TEENS[n - 10]
+    if n < 100:
+        d, r = divmod(n, 10)
+        return _TENS[d] + ((" و " + _ONES[r]) if r else "")
+    d, r = divmod(n, 100)
+    h = _HUNDS[d]
+    if r == 0:
+        return h
+    return h + " و " + _under_1000_fa(r)
+
+def num_to_fa_words(n: int) -> str:
+    try:
+        n = int(n or 0)
+    except Exception:
+        return str(n)
+    if n <= 0:
+        return "صفر"
+    if n < 1000:
+        return _under_1000_fa(n)
+    if n < 1000000:
+        th, r = divmod(n, 1000)
+        s = _under_1000_fa(th) + " هزار"
+        if r:
+            s += " و " + _under_1000_fa(r)
+        return s
+    # بزرگ‌تر (احتیاط)
+    mil, r = divmod(n, 1000000)
+    s = _under_1000_fa(mil) + " میلیون"
+    if r:
+        s += " و " + num_to_fa_words(r)
+    return s
+
+def norm_price_mln(p) -> int:
+    """هر قیمتی را به میلیون تومان نرمال کن (سازگار با دیتای قدیمی تومانی)."""
+    try:
+        v = int(str(p).replace("٬", "").replace(",", "").strip())
+    except Exception:
+        return 0
+    if v > 50000:
+        # احتمالا تومان وارد شده (مثلا 175000000) -> تبدیل به میلیون
+        return v // 1000000
+    return v
+
+def price_words(mln) -> str:
+    ml = norm_price_mln(mln)
+    if ml <= 0:
+        return "نامشخص"
+    if ml >= 1000:
+        b, r = divmod(ml, 1000)
+        bw = num_to_fa_words(b)
+        if r == 0:
+            return f"{bw} میلیارد تومان"
+        rw = num_to_fa_words(r)
+        return f"{bw} میلیارد و {rw} میلیون تومان"
+    return f"{num_to_fa_words(ml)} میلیون تومان"
+
+def format_toman_slash(mln) -> str:
+    ml = norm_price_mln(mln)
+    try:
+        toman = int(ml) * 1000000
+    except Exception:
+        return str(mln)
+    s = f"{toman:,}".replace(",", "/")
+    return s.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+def format_price_full(mln) -> str:
+    ml = norm_price_mln(mln)
+    if ml <= 0:
+        return "نامشخص"
+    slash = format_toman_slash(ml)
+    words = price_words(ml)
+    return f"{slash} تومان ({words})"
+
+def parse_price_mln(s) -> int:
+    """ورودی فروشنده -> میلیون تومان.
+    3100 -> 3100 | 2750 -> 2750 | 1603 -> 1603
+    2/750/000/000 -> 2750 | 175,000,000 -> 175
+    3 میلیارد -> 3000 | 3 میلیارد و 100 میلیون -> 3100 | 3.5 میلیارد -> 3500
+    """
+    if s is None:
+        return 0
+    raw = str(s).strip()
+    if not raw:
+        return 0
+    en = raw.translate(_DIG)
+    low = en.lower()
+    has_miliard = ("میلیارد" in raw) or ("ميليارد" in raw) or ("miliard" in low) or ("milliard" in low)
+    has_milion = ("میلیون" in raw) or ("مليون" in raw) or ("million" in low) or ("میلیون" in en)
+    if has_miliard:
+        import re as _re2
+        toks = _re2.findall(r"\d+(?:[\./]\d+)?", en)
+        if not toks:
+            return 0
+        def _to_float(x: str) -> float:
+            x = x.replace("/", ".")
+            try:
+                return float(x)
+            except Exception:
+                return 0
+        if has_milion and len(toks) >= 2:
+            b = _to_float(toks[0])
+            # آخرین عدد = میلیون
+            try:
+                m = int(float(toks[1].replace("/", ".")))
+            except Exception:
+                m = 0
+            return int(round(b * 1000 + m))
+        # فقط میلیارد (شاید اعشاری مثل 3.5)
+        b = _to_float(toks[0])
+        if b <= 0:
+            return 0
+        return int(round(b * 1000))
+    # حالت عادی عددی
+    import re as _re3
+    digits = "".join(_re3.findall(r"\d+", en))
+    if not digits:
+        return 0
+    # حذف صفرهای leading
+    try:
+        if len(digits) >= 7:
+            v = int(digits) // 1000000
+            return v
+        v = int(digits)
+        # اگر خیلی بزرگ بود (مثلا 2750000) و 6 رقمی، احتمالا تومان است
+        if v > 50000:
+            return v // 1000000
+        return v
+    except Exception:
+        return 0
+
+
 _DIG = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 def norm(s: str) -> str:
     s = str(s).translate(_DIG)
@@ -680,10 +826,7 @@ def value_line(price_mln, model: str, year: str = "", km: int = 0) -> str:
     return verdict + extra
 
 def ad_text(d):
-    try:
-        v = value_line(d.get('price'), str(d.get('model', '')), str(d.get('year', '')), d.get('km', 0))
-    except Exception:
-        v = ""
+    # V10: فقط خود آگهی — بدون گرونه/مبنا/صفر امروز/منصفانه
     tag = f"#{str(d.get('model','')).replace(' ','')}"
     badge = ""
     try:
@@ -696,22 +839,34 @@ def ad_text(d):
         badge = ""
     _ins = str(d.get('insur','') or '').strip()
     _ds = str(d.get('descr','') or '').strip()
-    # V9: بیمه + توضیح فروشنده (یک خط)
     if len(_ds) > 140:
         _ds = _ds[:140] + "…"
+    try:
+        _price_full = format_price_full(d.get('price', 0))
+    except Exception:
+        _price_full = str(d.get('price', 0))
+    try:
+        _band = price_band(norm_price_mln(d.get('price', 0)))
+    except Exception:
+        _band = price_band(d.get('price', 0))
     t = (f"🚗 {d.get('model','')} | {d.get('year','')}\n"
-         f"💰 {fa(d.get('price',0))} میلیون تومان\n"
+         f"💰 {_price_full}\n"
          f"🛣 {fa(d.get('km',0))} هزارتا | 🎨 {d.get('color','')} | 📍 {d.get('city','')}\n"
          f"🔧 {d.get('tech','')}\n"
          f"🛡 {(_ins if _ins else 'بیمه: اعلام نشده')}\n"
          f"📝 {(_ds if _ds else 'توضیح فروشنده: —')}\n"
-         f"{v}\n"
          f"📞 {d.get('contact','')}\n\n"
-         f"{tag} #مدل{d.get('year','')} #{d.get('city','')} #{price_band(d.get('price',0))}")
-    # V7: لینک گروه برای گفت‌وگو (دو کار کوچک آخر)
+         f"{tag} #مدل{d.get('year','')} #{d.get('city','')} #{_band}")
+    # V10.1: تک‌خط کانال + گروه — هم برای فوروارد هم برای کپی متن
     try:
-        if GROUP_ID:
-            t += f"\n\n💬 نظر درباره این خودرو در گروه:\n{GROUP_ID}"
+        ch = str(CHANNEL_ID or "").strip()
+        gr = str(GROUP_ID or "").strip()
+        if ch and gr:
+            t += f"\n\n📢 {ch} | 💬 {gr}"
+        elif gr:
+            t += f"\n\n💬 نظر درباره این خودرو در گروه:\n{gr}"
+        elif ch:
+            t += f"\n\n📢 {ch}"
     except Exception:
         pass
     if badge:
@@ -1611,16 +1766,19 @@ async def s_desc(u: Update, c: ContextTypes.DEFAULT_TYPE):
     if t in ("ندارم", "ندارد", "-", "—", "هیچی"):
         t = ""
     c.user_data["descr"] = t[:140]
-    await u.message.reply_text("قیمت به میلیون؟ فقط عدد (مثلا 3500 یعنی ۳.۵ میلیارد). «توافقی» قبول نیست."); return PRICE
+    await u.message.reply_text("قیمت؟ مثلا 2750 یعنی دو میلیارد و هفتصد و پنجاه میلیون تومان، 3100 یعنی سه میلیارد و صد میلیون تومان.\nمی‌تونی با / هم بنویسی مثل 2/750/000/000. «توافقی» قبول نیست."); return PRICE
 
 async def s_price(u: Update, c: ContextTypes.DEFAULT_TYPE):
-    t = u.message.text.strip().replace("٬", "").replace(",", "")
-    t = t.translate(_DIG)
-    t = re.sub(r"\D", "", t)
-    if not t.isdigit() or int(t) < 10:
-        await u.message.reply_text("قیمت باید عدد باشه به میلیون (مثلا 3500):"); return PRICE
-    c.user_data["price"] = int(t)
-    await u.message.reply_text("شهر؟"); return CITY
+    raw = (u.message.text or "").strip()
+    mln = parse_price_mln(raw)
+    if mln < 10:
+        await u.message.reply_text("قیمت درست نیست. مثلا بنویس 2750 (یعنی دو میلیارد و هفتصد و پنجاه میلیون تومان) یا 2/750/000/000 یا 3100:"); return PRICE
+    c.user_data["price"] = int(mln)
+    try:
+        _pv = format_price_full(mln)
+    except Exception:
+        _pv = str(mln)
+    await u.message.reply_text(f"ثبت شد: {_pv}\nحالا شهر؟"); return CITY
 
 async def s_city(u: Update, c: ContextTypes.DEFAULT_TYPE):
     c.user_data["city"] = u.message.text.strip()
@@ -1684,7 +1842,11 @@ async def s_confirm(u: Update, c: ContextTypes.DEFAULT_TYPE):
             media = [InputMediaPhoto(p, caption=cap if i == 0 else "") for i, p in enumerate(d["photos"][:4])]
             msgs = await c.bot.send_media_group(CHANNEL_ID, media)
             first_id = msgs[0].message_id
-            await c.bot.send_message(CHANNEL_ID, f"☝️ {d['model']} {d.get('year','')} | {fa(d['price'])} میلیون | 📞 {d['contact']}",
+            try:
+                _cap_price = format_price_full(d.get('price', 0))
+            except Exception:
+                _cap_price = str(d.get('price', ''))
+            await c.bot.send_message(CHANNEL_ID, f"☝️ {d['model']} {d.get('year','')} | {_cap_price} | 📞 {d['contact']}",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("📞 تماس با فروشنده", url=f"https://t.me/{contact_clean}")],
                     [InlineKeyboardButton("🚨 گزارش تخلف", callback_data=f"report_{first_id}")]]))
@@ -1717,7 +1879,11 @@ async def s_confirm(u: Update, c: ContextTypes.DEFAULT_TYPE):
             if int(wid) == int(q.from_user.id):
                 continue
             try:
-                await c.bot.send_message(wid, "زنگوله دیدبان: مدل " + str(d.get("model","")) + " " + str(d.get("year","")) + " با قیمت " + str(fa(d.get("price",0))) + " منتشر شد. کانال: " + str(CHANNEL_ID))
+                try:
+                    _w_price = format_price_full(d.get("price", 0))
+                except Exception:
+                    _w_price = str(d.get("price", ""))
+                await c.bot.send_message(wid, "زنگوله دیدبان: مدل " + str(d.get("model","")) + " " + str(d.get("year","")) + " با قیمت " + str(_w_price) + " منتشر شد. کانال: " + str(CHANNEL_ID))
                 bump("watch_hit")
             except Exception:
                 continue
@@ -1745,19 +1911,19 @@ async def s_search(u: Update, c: ContextTypes.DEFAULT_TYPE):
     out = "🔍 نتایج:\n\n"
     for m, y, k, p, ci, te, ins, ds, co in rows:
         try:
-            v = value_line(int(p), m, y, k).split("\n")[0]
+            _pf = format_price_full(p)
         except Exception:
-            v = ""
+            _pf = f"{p} میلیون"
         ins_s = str(ins or "").strip()
         ds_s = str(ds or "").strip()
         if len(ds_s) > 80:
             ds_s = ds_s[:80] + "…"
-        out += f"🚗 {m} • {y} • {k} هزارتا\n💰 {fa(p)} میلیون • 📍 {ci}\n🔧 {te}"
+        out += f"🚗 {m} • {y} • {k} هزارتا\n💰 {_pf} • 📍 {ci}\n🔧 {te}"
         if ins_s:
             out += f"\n🛡 {ins_s}"
         if ds_s:
             out += f"\n📝 {ds_s}"
-        out += f"\n{v}\n📞 {co}\n\n"
+        out += f"\n📞 {co}\n\n"
     await u.message.reply_text(out[:4000])
     return ConversationHandler.END
 
