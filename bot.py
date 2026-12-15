@@ -487,6 +487,60 @@ try:
 except Exception:
     GX = None
     HAS_GX = False
+try:
+    import finance_ext as FIN
+    HAS_FIN = True
+except Exception:
+    FIN = None
+    HAS_FIN = False
+try:
+    import carnews_ext as CN
+    HAS_CN = True
+except Exception:
+    CN = None
+    HAS_CN = False
+
+# ---------- V12 helpers: لینک ربات ----------
+def bot_link():
+    try:
+        u = str(BOT_USERNAME or "").strip().lstrip("@")
+        if u:
+            return "https://t.me/" + u
+        return ""
+    except Exception:
+        return ""
+
+def bot_line():
+    try:
+        u = str(BOT_USERNAME or "").strip()
+        if not u:
+            return ""
+        if not u.startswith("@"):
+            u = "@" + u
+        return f"\n\n🤖 ثبت آگهی رایگان با ربات: {u}\n👆 روش بزن و مستقیم مدل ماشین رو بفرست"
+    except Exception:
+        return ""
+
+def bot_promo_text():
+    bl = bot_link()
+    ch = str(CHANNEL_ID or "").strip()
+    gr = str(GROUP_ID or "").strip()
+    txt = "🤖 ربات آگهی‌ماشین اینجاست — گیج نشو!\n\n"
+    txt += "تو همین کانال اصلی، ربات توی بیو هم هست.\n"
+    if bl:
+        txt += f"👉 ورود به ربات: {bl}\n"
+        txt += "روی لینک بزن، وارد ربات شو، خودش ازت می‌پرسه:\n"
+    else:
+        txt += "وارد ربات شو، خودش ازت می‌پرسه:\n"
+    txt += "۱) مدل ماشین؟ ۲) سال؟ ۳) رنگ؟ ۴) کارکرد؟ ۵) فنی؟ ۶) بیمه؟ ۷) توضیح؟ ۸) قیمت؟ ۹) شهر؟ ۱۰) ۴ عکس\n\n"
+    txt += "✅ بدون نوشتن /start — فقط بازش کن و جواب بده، آگهیت خودکار میره تو کانال.\n"
+    txt += "🔓 دسترسی برای همه بازه، همه می‌تونن رایگان آگهی بذارن.\n"
+    if ch:
+        txt += f"\n📢 کانال: {ch}\n"
+    if gr:
+        txt += f"💬 گروه: {gr}\n"
+    txt += "\n#ربات_آگهی"
+    return txt[:3500]
 
 def _toman_nums(cell: str):
     nums = re.findall(r'[\d,]{5,}', cell or "")
@@ -548,12 +602,66 @@ def fetch_from_alanchand():
         out.append({"model": name, "year": "", "factory": 0, "market": market})
     return out
 
+def fetch_from_iranjib():
+    # V12: ایران‌جیب (iranjib.ir) — منبع سوم رسمی بازار + کارخانه
+    import requests
+    urls = [
+        "https://www.iranjib.ir/showgroup/45/",
+        "https://iranjib.ir/showgroup/45/",
+    ]
+    out = []
+    for url in urls:
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=25)
+            r.raise_for_status()
+            html = r.text
+            # جدول‌های iranjib: نام + 2 عدد تومانی (بازار/کارخانه)
+            rows = re.findall(r'<tr[^>]*>(.*?)</tr>', html, re.S | re.I)
+            for row in rows:
+                if 'تومان' not in row and 'price' not in row.lower() and len(re.findall(r'[\d,]{7,}', row)) < 1:
+                    continue
+                # نام: اولین td یا متن لینک
+                m = re.search(r'<a[^>]*>(.*?)</a>', row, re.S)
+                if m:
+                    name = re.sub(r'<.*?>', '', m.group(1))
+                else:
+                    tds = re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)
+                    if not tds:
+                        continue
+                    name = re.sub(r'<.*?>', '', tds[0])
+                name = re.sub(r'\s+', ' ', name.strip())
+                if len(name) < 2 or len(name) > 60:
+                    continue
+                if any(x in name for x in ['نام خودرو', 'قیمت بازار', 'قیمت کارخانه']):
+                    continue
+                nums = _toman_nums(row)
+                if not nums:
+                    continue
+                # iranjib معمولا 2 عدد دارد: بازار و کارخانه
+                if len(nums) >= 2:
+                    market, factory = nums[0], nums[1]
+                    # کارخانه معمولا کوچکتر است
+                    if factory > market:
+                        market, factory = factory, market
+                else:
+                    market, factory = nums[0], 0
+                if market <= 0:
+                    continue
+                out.append({"model": name, "year": "", "factory": factory, "market": market})
+            if out:
+                log.info(f"fetched {len(out)} rows from iranjib {url}")
+                break
+        except Exception as e:
+            log.warning(f"iranjib {url} fail: {e}")
+            continue
+    return out
+
 def refresh_prices(force=False):
-    # V6: دقت کارخانه+بازار — ترکیب دو منبع رسمی، حفظ کارخانه قبلی
+    # V12: ترکیب ۳ منبع رسمی (وان‌کار + الان‌چند + ایران‌جیب)، حفظ کارخانه قبلی
     if not force and not is_prices_stale(6):
         return -1
     import statistics
-    data1, data2 = [], []
+    data1, data2, data3 = [], [], []
     try:
         data1 = fetch_from_1car() or []
         log.info(f"fetched {len(data1)} rows from 1car")
@@ -564,21 +672,31 @@ def refresh_prices(force=False):
         log.info(f"fetched {len(data2)} rows from alanchand")
     except Exception as e:
         log.error(f"alanchand failed: {e}")
-    # ترکیب: اولویت با 1car (کارخانه+بازار)، تکمیل با آلانچند
+    try:
+        data3 = fetch_from_iranjib() or []
+        log.info(f"fetched {len(data3)} rows from iranjib")
+    except Exception as e:
+        log.error(f"iranjib failed: {e}")
+    # ترکیب: اولویت با 1car (کارخانه+بازار)، تکمیل با آلانچند و ایران‌جیب
     merged = {}
     for it in data1:
         k = f"{it.get('model','')} {it.get('year','')}".strip()
         merged[k] = it
-    for it in data2:
+    for it in data2 + data3:
         k = f"{it.get('model','')} {it.get('year','')}".strip()
         if k not in merged:
             merged[k] = it
         else:
-            # اگر بازار 1car خالی بود، از بکاپ بگیر
             if not merged[k].get("market") and it.get("market"):
                 merged[k]["market"] = it["market"]
+            if not merged[k].get("factory") and it.get("factory"):
+                merged[k]["factory"] = it["factory"]
     data = list(merged.values())
-    src = "1car+alanchand" if (data1 and data2) else ("1car" if data1 else "alanchand")
+    src_parts = []
+    if data1: src_parts.append("1car")
+    if data2: src_parts.append("alanchand")
+    if data3: src_parts.append("iranjib")
+    src = "+".join(src_parts) if src_parts else "empty"
     if not data:
         return 0
     count = 0
@@ -857,7 +975,7 @@ def ad_text(d):
          f"📝 {(_ds if _ds else 'توضیح فروشنده: —')}\n"
          f"📞 {d.get('contact','')}\n\n"
          f"{tag} #مدل{d.get('year','')} #{d.get('city','')} #{_band}")
-    # V10.1: تک‌خط کانال + گروه — هم برای فوروارد هم برای کپی متن
+    # V12: تک‌خط کانال + گروه + ربات — هم برای فوروارد هم برای کپی متن
     try:
         ch = str(CHANNEL_ID or "").strip()
         gr = str(GROUP_ID or "").strip()
@@ -867,6 +985,12 @@ def ad_text(d):
             t += f"\n\n💬 نظر درباره این خودرو در گروه:\n{gr}"
         elif ch:
             t += f"\n\n📢 {ch}"
+        try:
+            bl = bot_line()
+            if bl:
+                t += bl
+        except Exception:
+            pass
     except Exception:
         pass
     if badge:
@@ -875,12 +999,23 @@ def ad_text(d):
 
 
 def group_footer_text():
+    # V12: فوتر گروه + کانال + ربات (تا بیننده گیج نشود)
     try:
-        if HAS_EX and EX:
-            return EX.group_footer(GROUP_ID)
-        if GROUP_ID:
-            return f"\n\n💬 بحث در گروه:\n{GROUP_ID}"
-        return ""
+        base = ""
+        try:
+            if HAS_EX and EX:
+                base = EX.group_footer(GROUP_ID)
+            elif GROUP_ID:
+                base = f"\n\n💬 بحث در گروه:\n{GROUP_ID}"
+        except Exception:
+            base = ""
+        try:
+            bl = bot_line()
+            if bl:
+                base = (base or "") + bl
+        except Exception:
+            pass
+        return base or ""
     except Exception:
         return ""
 
@@ -1117,7 +1252,7 @@ def build_price_text(label: str) -> str:
         head += f"\n📅 {upd}"
         if now_hm:
             head += f" — 🕘 ساعت {now_hm}"
-    head += "\n🏭 کارخانه + 🛒 بازار — دقیق و جدا (صفر امروز)\n🇮🇷 ایران‌خودرو جدا | 🚗 سایپا جدا | 🏭 مونتاژی چینی جدا | 🌍 وارداتی جدا | 🌊 شمال جدا\n⛲️ منابع رسمی: 1car.ir + آلانچند — قبل از همین پست تازه گرفته شد"
+    head += "\n🏭 کارخانه + 🛒 بازار — دقیق و جدا (صفر امروز)\n🇮🇷 ایران‌خودرو جدا | 🚗 سایپا جدا | 🏭 مونتاژی چینی جدا | 🌍 وارداتی جدا | 🌊 شمال جدا\n⛲️ منابع رسمی: 1car.ir + آلانچند + ایران‌جیب — بلافاصله بعد اعلام رسمی تازه گرفته شد"
     if not items:
         return head + "\n\nقیمت امروز هنوز ثبت نشده. ادمین با /update_prices به‌روزش کنه."
     def _collect(bases, limit=7):
@@ -1235,38 +1370,45 @@ MAIN_KB = InlineKeyboardMarkup([
     [InlineKeyboardButton("📩 ثبت آگهی فروش", callback_data="sell")],
     [InlineKeyboardButton("🔍 جست‌وجوی ماشین", callback_data="search"),
      InlineKeyboardButton("💰 قیمت روز", callback_data="price")],
+    [InlineKeyboardButton("💵 طلا و ارز", callback_data="finance"),
+     InlineKeyboardButton("🚗 خبر خودرو", callback_data="news")],
     [InlineKeyboardButton("🏆 شکار زیرقیمت", callback_data="hunt"),
      InlineKeyboardButton("🎓 نکته ۶۰ ثانیه‌ای", callback_data="tip")],
     [InlineKeyboardButton("⚔️ دوئل و حدس قیمت", callback_data="duel"),
      InlineKeyboardButton("🗓️ برنامه کانال", callback_data="program")],
     [InlineKeyboardButton("🔔 زنگوله", callback_data="watch"),
      InlineKeyboardButton("🏆 لیگ", callback_data="league")],
-    [InlineKeyboardButton("🎁 دعوت", callback_data="invite"),
+    [InlineKeyboardButton("🤖 راهنمای ربات", callback_data="bot"),
      InlineKeyboardButton("💰 بودجه", callback_data="budget")],
+    [InlineKeyboardButton("🎁 دعوت", callback_data="invite")],
 ])
 
 async def start(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    # V12 ساده: با زدن لینک ربات، مستقیم سوال اول پرسیده می‌شود — بدون نیاز به تایپ /start
     try:
         args = getattr(c, "args", []) or []
         if args:
             a0 = str(args[0]).strip()
             if a0.startswith("r") and a0[1:].isdigit():
-                inviter = int(a0[1:])
-                me = u.effective_user.id
-                if inviter != me:
-                    con2 = db()
-                    con2.execute("INSERT OR IGNORE INTO referrals(inviter,invitee) VALUES(?,?)", (inviter, me))
-                    ch = con2.total_changes
-                    con2.commit()
-                    con2.close()
-                    if ch:
-                        nm0 = (u.effective_user.full_name or "")[:40]
-                        add_points(inviter, 20, "", "invites")
-                        ensure_score(me, nm0)
-                        try:
-                            await c.bot.send_message(inviter, "تبریک! یک نفر با لینک تو وارد شد. 20 امتیاز لیگ گرفتی.")
-                        except Exception:
-                            pass
+                try:
+                    inviter = int(a0[1:])
+                    me = u.effective_user.id
+                    if inviter != me:
+                        con2 = db()
+                        con2.execute("INSERT OR IGNORE INTO referrals(inviter,invitee) VALUES(?,?)", (inviter, me))
+                        ch = con2.total_changes
+                        con2.commit()
+                        con2.close()
+                        if ch:
+                            nm0 = (u.effective_user.full_name or "")[:40]
+                            add_points(inviter, 20, "", "invites")
+                            ensure_score(me, nm0)
+                            try:
+                                await c.bot.send_message(inviter, "تبریک! یک نفر با لینک تو وارد شد. 20 امتیاز لیگ گرفتی.")
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
     except Exception:
         pass
     try:
@@ -1279,19 +1421,95 @@ async def start(u: Update, c: ContextTypes.DEFAULT_TYPE):
             threading.Thread(target=refresh_prices, daemon=True).start()
         except Exception:
             pass
+    # دسترسی برای همه باز است — مستقیم وارد فلو ثبت آگهی شو
+    try:
+        c.user_data.clear()
+        c.user_data["photos"] = []
+    except Exception:
+        pass
     await u.message.reply_text(
-        "🚗 به ربات دیدبان آگهی‌ماشین خوش اومدی\n\n"
-        "📩 ثبت آگهی رایگان (خودکار تو کانال میره)\n"
+        "🚗 سلام! به ربات آگهی‌ماشین خوش اومدی\n"
+        "اینجا بدون هیچ دستوری، خودم قدم‌به‌قدم ازت می‌پرسم 👇\n\n"
+        "📩 ثبت آگهی رایگان است و خودکار میره تو کانال.\n"
+        "برای دیدن منو کامل /menu را بزن.\n\n"
+        "بریم سراغ آگهیت — مدل ماشین چیه؟\n"
+        "مثلا: شاهین G ، دنا پلاس ، تیگو ۷ ، لاماری ایما\n"
+        "(لغو: /cancel)")
+    return MODEL
+
+async def cmd_menu(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    # V12: منوی کامل برای کسانی که منو می‌خوان
+    try:
+        ensure_score(u.effective_user.id, (u.effective_user.full_name or "")[:40])
+    except Exception:
+        pass
+    await u.message.reply_text(
+        "🚗 منوی ربات دیدبان آگهی‌ماشین\n\n"
+        "📩 ثبت آگهی رایگان (خودکار تو کانال میره) — /sell\n"
+        "💰 قیمت روز خودرو (کارخانه+بازار): /price\n"
+        "💵 طلا و ارز (دلار/یورو/طلا/سکه): /tela\n"
+        "🚗 خبر خودرو: /news\n"
+        "🤖 راهنمای ربات: /bot\n"
         "🔔 زنگوله شخصی: /watch شاهین زیر 3200\n"
-        "🏆 لیگ دیدبان + 🎁 دعوت جایزه‌دار: /league و /invite\n"
+        "🏆 لیگ + 🎁 دعوت: /league و /invite\n"
         "💰 قیمت روز کارخانه و بازار — ۱۱ صبح و ۹ شب\n"
-        "☕ صبحانه تحلیلی ۸:۳۰ + 🌙 تحلیل شبانه ۲۰:۰۰\n"
-        "🏆 شکار زیرقیمت + ⚔️ دوئل و حدس قیمت + 🎓 نکته ۶۰ ثانیه‌ای\n"
-        "💰 کارت بودجه: /budget 2000\n"
-        "⚖️ زیر هر آگهی: منصفانه / گرون / ارزش خرید عالی\n\n"
-        "🗓️ /program — برنامه کامل روزانه و هفتگی\n"
+        "💵 طلا و ارز — ۱۲ ظهر و ۹:۳۰ شب\n"
+        "🚗 ۵ خبر خودرو در روز\n"
+        "☕ صبحانه ۸:۳۰ + 🌙 تحلیل ۲۰:۰۰\n\n"
         "یکی رو انتخاب کن:",
         reply_markup=MAIN_KB)
+    return ConversationHandler.END
+
+async def cmd_bot(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    # V12: معرفی ربات برای کانال + رفع گیجی بیننده
+    try:
+        txt = bot_promo_text() + group_footer_text()
+    except Exception:
+        txt = bot_promo_text()
+    await u.message.reply_text(txt[:4000])
+    try:
+        bump("bot_cmd")
+    except Exception:
+        pass
+
+async def cmd_finance(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    # V12: /tela /arz /tala /finance /gold — طلا/دلار/یورو/سکه
+    try:
+        if HAS_FIN and FIN:
+            import asyncio
+            loop = asyncio.get_running_loop()
+            d = await loop.run_in_executor(None, FIN.fetch_finance)
+            txt = FIN.build_finance_text(d, "امروز") + group_footer_text()
+        else:
+            txt = "ماژول طلا و ارز نصب نیست."
+        await u.message.reply_text(txt[:4000])
+        try:
+            bump("finance_cmd")
+        except Exception:
+            pass
+    except Exception as e:
+        await u.message.reply_text(f"خطا در قیمت طلا و ارز: {e}")
+
+async def cmd_news(u: Update, c: ContextTypes.DEFAULT_TYPE):
+    # V12: /news — آخرین خبرهای خودرویی
+    try:
+        if HAS_CN and CN:
+            import asyncio
+            loop = asyncio.get_running_loop()
+            items = await loop.run_in_executor(None, lambda: CN.fetch_car_news(limit=3))
+            if not items:
+                await u.message.reply_text("فعلا خبر خودرویی تازه‌ای پیدا نکردم. نیم ساعت دیگه /news را بزن." + group_footer_text())
+                return
+            txt = CN.build_news_batch(items, "آخرین خبرهای خودرو 🚗") + group_footer_text()
+            await u.message.reply_text(txt[:4000])
+        else:
+            await u.message.reply_text("ماژول خبر نصب نیست.")
+        try:
+            bump("news_cmd")
+        except Exception:
+            pass
+    except Exception as e:
+        await u.message.reply_text(f"خطا در خبر: {e}")
 
 async def entry_menu(u: Update, c: ContextTypes.DEFAULT_TYPE):
     q = u.callback_query; await q.answer()
@@ -1357,6 +1575,41 @@ async def entry_menu(u: Update, c: ContextTypes.DEFAULT_TYPE):
     elif q.data == "budget":
         try:
             await q.message.reply_text("کارت بودجه: /budget 2000 - مثال: /budget 1500 یا /budget 5000" + group_footer_text())
+        except Exception as e:
+            await q.message.reply_text(f"خطا: {e}")
+        return ConversationHandler.END
+    elif q.data == "finance":
+        try:
+            if HAS_FIN and FIN:
+                import asyncio
+                loop = asyncio.get_running_loop()
+                d = await loop.run_in_executor(None, FIN.fetch_finance)
+                txt = FIN.build_finance_text(d, "امروز") + group_footer_text()
+                await q.message.reply_text(txt[:4000])
+            else:
+                await q.message.reply_text("ماژول طلا و ارز نصب نیست.")
+        except Exception as e:
+            await q.message.reply_text(f"خطا: {e}")
+        return ConversationHandler.END
+    elif q.data == "news":
+        try:
+            if HAS_CN and CN:
+                import asyncio
+                loop = asyncio.get_running_loop()
+                items = await loop.run_in_executor(None, lambda: CN.fetch_car_news(limit=2))
+                if items:
+                    txt = CN.build_news_batch(items, "آخرین خبر خودرو 🚗") + group_footer_text()
+                    await q.message.reply_text(txt[:4000])
+                else:
+                    await q.message.reply_text("فعلا خبر تازه‌ای نیست. /news را بزن." + group_footer_text())
+            else:
+                await q.message.reply_text("ماژول خبر نصب نیست.")
+        except Exception as e:
+            await q.message.reply_text(f"خطا: {e}")
+        return ConversationHandler.END
+    elif q.data == "bot":
+        try:
+            await q.message.reply_text(bot_promo_text() + group_footer_text())
         except Exception as e:
             await q.message.reply_text(f"خطا: {e}")
         return ConversationHandler.END
@@ -2583,6 +2836,66 @@ async def job_poll(c: ContextTypes.DEFAULT_TYPE):
         await c.bot.send_poll(target, q["q"], q["opts"], is_anonymous=False)
     except Exception as e: log.error(f"poll: {e}")
 
+async def job_finance_morning(c: ContextTypes.DEFAULT_TYPE):
+    # V12: طلا/دلار/یورو/سکه — ظهر بلافاصله بعد اعلام رسمی (۱۲:۱۵)
+    try:
+        if not (HAS_FIN and FIN):
+            return
+        import asyncio
+        loop = asyncio.get_running_loop()
+        d = await loop.run_in_executor(None, FIN.fetch_finance)
+        if not d or not (d.get("dollar") or d.get("gold18")):
+            log.warning("finance morning empty")
+            return
+        txt = FIN.build_finance_text(d, "ظهر — بلافاصله بعد اعلام رسمی ⏰") + "\n\n#طلا_ارز_ظهر" + group_footer_text()
+        for _ch in split_long(txt):
+            await c.bot.send_message(CHANNEL_ID, _ch[:4000])
+        bump("finance")
+    except Exception as e:
+        log.error(f"finance morning: {e}")
+
+async def job_finance_night(c: ContextTypes.DEFAULT_TYPE):
+    # V12: طلا/دلار/یورو/سکه — شب (۲۱:۳۰)
+    try:
+        if not (HAS_FIN and FIN):
+            return
+        import asyncio
+        loop = asyncio.get_running_loop()
+        d = await loop.run_in_executor(None, FIN.fetch_finance)
+        if not d or not (d.get("dollar") or d.get("gold18")):
+            return
+        txt = FIN.build_finance_text(d, "شب 🌙") + "\n\n#طلا_ارز_شب" + group_footer_text()
+        for _ch in split_long(txt):
+            await c.bot.send_message(CHANNEL_ID, _ch[:4000])
+        bump("finance_night")
+    except Exception as e:
+        log.error(f"finance night: {e}")
+
+async def job_carnews(c: ContextTypes.DEFAULT_TYPE):
+    # V12: روزی ۵ خبر خودرویی (فقط خودرو/اقتصاد خودرو)
+    try:
+        if not (HAS_CN and CN):
+            return
+        import asyncio
+        loop = asyncio.get_running_loop()
+        items = await loop.run_in_executor(None, lambda: CN.fetch_car_news(limit=1))
+        if not items:
+            return
+        txt = CN.build_news_one(items[0]) + group_footer_text()
+        await c.bot.send_message(CHANNEL_ID, txt[:3800])
+        bump("carnews")
+    except Exception as e:
+        log.error(f"carnews: {e}")
+
+async def job_bot_promo(c: ContextTypes.DEFAULT_TYPE):
+    # V12: معرفی ربات تو کانال تا بیننده گیج نشود (بیو + لینک مستقیم)
+    try:
+        txt = bot_promo_text() + group_footer_text()
+        await c.bot.send_message(CHANNEL_ID, txt[:3500])
+        bump("bot_promo")
+    except Exception as e:
+        log.error(f"bot_promo: {e}")
+
 async def job_stats(c: ContextTypes.DEFAULT_TYPE):
     if ADMIN_ID:
         try:
@@ -2597,7 +2910,7 @@ def keep_alive():
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200); self.end_headers()
-            self.wfile.write(b"bot is alive v8")
+            self.wfile.write(b"bot is alive v12")
         def log_message(self, *a): pass
     try:
         HTTPServer(("0.0.0.0", port), H).serve_forever()
@@ -2623,7 +2936,8 @@ def main():
     if not BOT_TOKEN: raise SystemExit("اول BOT_TOKEN را در .env بگذار")
     app = Application.builder().token(BOT_TOKEN).build()
     conv = ConversationHandler(
-        entry_points=[CallbackQueryHandler(entry_menu, pattern="^(sell|search|price|hunt|tip|duel|program|watch|league|invite|budget)$"),
+        entry_points=[CallbackQueryHandler(entry_menu, pattern="^(sell|search|price|finance|news|bot|hunt|tip|duel|program|watch|league|invite|budget)$"),
+                      CommandHandler("start", start),
                       CommandHandler("sell", cmd_sell),
                       CommandHandler("search", cmd_search)],
         states={MODEL: [MessageHandler(filters.TEXT & ~filters.COMMAND, s_model)],
@@ -2641,7 +2955,7 @@ def main():
                 SEARCH: [MessageHandler(filters.TEXT & ~filters.COMMAND, s_search)]},
         fallbacks=[CommandHandler("cancel", cancel)],
         per_message=False)
-    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("menu", cmd_menu))
     app.add_handler(CommandHandler("price", cmd_price))
     app.add_handler(CommandHandler("analysis", cmd_analysis))
     app.add_handler(CommandHandler("dollar", cmd_dollar))
@@ -2669,13 +2983,21 @@ def main():
     app.add_handler(CommandHandler("setregion", cmd_setregion))
     app.add_handler(CommandHandler("listregion", cmd_listregion))
     app.add_handler(CommandHandler("delregion", cmd_delregion))
+    app.add_handler(CommandHandler("bot", cmd_bot))
+    app.add_handler(CommandHandler("tela", cmd_finance))
+    app.add_handler(CommandHandler("arz", cmd_finance))
+    app.add_handler(CommandHandler("tala", cmd_finance))
+    app.add_handler(CommandHandler("finance", cmd_finance))
+    app.add_handler(CommandHandler("gold", cmd_finance))
+    app.add_handler(CommandHandler("news", cmd_news))
+    app.add_handler(CommandHandler("khabar", cmd_news))
     app.add_handler(PollAnswerHandler(on_poll_answer))
     app.add_handler(conv)
     app.add_handler(CallbackQueryHandler(report_cb, pattern="^report_"))
     jq = app.job_queue
     jq.run_daily(job_analysis_morning, time=dtime(8, 30, tzinfo=TEHRAN), name="analysis_morning")
     jq.run_daily(job_week_forecast, time=dtime(9, 0, tzinfo=TEHRAN), days=(5,), name="week_forecast")
-    jq.run_daily(job_price_morning, time=dtime(11, 0, tzinfo=TEHRAN), name="price_morning")
+    jq.run_daily(job_price_morning, time=dtime(11, 45, tzinfo=TEHRAN), name="price_morning")
     jq.run_daily(job_tip_noon, time=dtime(13, 0, tzinfo=TEHRAN), name="tip_noon")
     jq.run_daily(job_wed_compare, time=dtime(17, 0, tzinfo=TEHRAN), days=(2,), name="wed_compare")
     jq.run_daily(job_thu_best, time=dtime(18, 0, tzinfo=TEHRAN), days=(3,), name="thu_best")
@@ -2688,7 +3010,19 @@ def main():
     jq.run_daily(job_meme, time=dtime(12, 0, tzinfo=TEHRAN), days=(5,), name="meme_sat")
     jq.run_daily(job_budget_card, time=dtime(18, 0, tzinfo=TEHRAN), days=(1,), name="budget_tue")
     jq.run_daily(job_league_monday, time=dtime(9, 0, tzinfo=TEHRAN), days=(0,), name="league_mon")
-    print("ربات v9 روشن شد")
+    # --- V12: طلا/ارز ظهر+شب ---
+    jq.run_daily(job_finance_morning, time=dtime(12, 15, tzinfo=TEHRAN), name="finance_morning")
+    jq.run_daily(job_finance_night, time=dtime(21, 30, tzinfo=TEHRAN), name="finance_night")
+    # --- V12: روزی ۵ خبر خودرویی (فقط خودرو/اقتصاد خودرو) ---
+    jq.run_daily(job_carnews, time=dtime(10, 0, tzinfo=TEHRAN), name="carnews_1")
+    jq.run_daily(job_carnews, time=dtime(12, 30, tzinfo=TEHRAN), name="carnews_2")
+    jq.run_daily(job_carnews, time=dtime(15, 0, tzinfo=TEHRAN), name="carnews_3")
+    jq.run_daily(job_carnews, time=dtime(17, 30, tzinfo=TEHRAN), name="carnews_4")
+    jq.run_daily(job_carnews, time=dtime(19, 0, tzinfo=TEHRAN), name="carnews_5")
+    # --- V12: معرفی ربات تو کانال (رفع گیجی بیننده) ---
+    jq.run_daily(job_bot_promo, time=dtime(9, 0, tzinfo=TEHRAN), name="bot_promo_morning")
+    jq.run_daily(job_bot_promo, time=dtime(18, 0, tzinfo=TEHRAN), name="bot_promo_evening")
+    print("ربات v12 روشن شد")
     app.run_polling()
 
 if __name__ == "__main__":
