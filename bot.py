@@ -15,13 +15,13 @@ BASE = Path(__file__).parent
 load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 CHANNEL_ID = os.getenv("CHANNEL_ID", "@AgahiMashin")
-GROUP_ID = os.getenv("GROUP_ID", "")
+GROUP_ID = os.getenv("GROUP_ID", "@gapmashinbazar")
 ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
 BOT_USERNAME = os.getenv("BOT_USERNAME", "")
 TEHRAN = ZoneInfo("Asia/Tehran")
 
 logging.basicConfig(level=logging.INFO)
-log = logging.getLogger("mashin-bot-v8")
+log = logging.getLogger("mashin-bot-v13-fixed")
 
 MODEL, YEAR, COLOR, KM, TECH, INSUR, DESC, PRICE, CITY, PHOTOS, CONTACT, CONFIRM, SEARCH = range(13)
 FORBIDDEN = ["حواله", "سرمایه‌گذاری", "سرمایه گذاری", "دایرکت", "بدون سند"]
@@ -2933,7 +2933,10 @@ def main():
             log.error(f"startup refresh: {e}")
     threading.Thread(target=_bg, daemon=True).start()
     threading.Thread(target=keep_alive, daemon=True).start()
-    if not BOT_TOKEN: raise SystemExit("اول BOT_TOKEN را در .env بگذار")
+    print(f"CHECK ENV | CHANNEL={CHANNEL_ID} | GROUP={GROUP_ID} | ADMIN={'set' if ADMIN_ID else 'NOT-SET'} | BOT_USERNAME={BOT_USERNAME or 'NOT-SET'} | TOKEN={'set('+str(len(BOT_TOKEN))+' chars)' if BOT_TOKEN else 'MISSING!'}", flush=True)
+    if not BOT_TOKEN:
+        print("BOT_TOKEN missing - set it in Render Environment", flush=True)
+        raise SystemExit("BOT_TOKEN missing - set it in Render Environment")
     app = Application.builder().token(BOT_TOKEN).build()
     conv = ConversationHandler(
         entry_points=[CallbackQueryHandler(entry_menu, pattern="^(sell|search|price|finance|news|bot|hunt|tip|duel|program|watch|league|invite|budget)$"),
@@ -2995,35 +2998,54 @@ def main():
     app.add_handler(conv)
     app.add_handler(CallbackQueryHandler(report_cb, pattern="^report_"))
     jq = app.job_queue
-    jq.run_daily(job_analysis_morning, time=dtime(8, 30, tzinfo=TEHRAN), name="analysis_morning")
-    jq.run_daily(job_week_forecast, time=dtime(9, 0, tzinfo=TEHRAN), days=(5,), name="week_forecast")
-    jq.run_daily(job_price_morning, time=dtime(11, 45, tzinfo=TEHRAN), name="price_morning")
-    jq.run_daily(job_tip_noon, time=dtime(13, 0, tzinfo=TEHRAN), name="tip_noon")
-    jq.run_daily(job_wed_compare, time=dtime(17, 0, tzinfo=TEHRAN), days=(2,), name="wed_compare")
-    jq.run_daily(job_thu_best, time=dtime(18, 0, tzinfo=TEHRAN), days=(3,), name="thu_best")
-    jq.run_daily(job_fri_summary, time=dtime(18, 30, tzinfo=TEHRAN), days=(4,), name="fri_summary")
-    jq.run_daily(job_duel_1930, time=dtime(19, 30, tzinfo=TEHRAN), name="duel_1930")
-    jq.run_daily(job_analysis_night, time=dtime(20, 0, tzinfo=TEHRAN), name="analysis_night")
-    jq.run_daily(job_price_night, time=dtime(21, 0, tzinfo=TEHRAN), name="price_night")
-    jq.run_daily(job_guess_answer, time=dtime(22, 0, tzinfo=TEHRAN), name="guess_answer")
-    jq.run_daily(job_stats, time=dtime(23, 0, tzinfo=TEHRAN), name="stats")
-    jq.run_daily(job_meme, time=dtime(12, 0, tzinfo=TEHRAN), days=(5,), name="meme_sat")
-    jq.run_daily(job_budget_card, time=dtime(18, 0, tzinfo=TEHRAN), days=(1,), name="budget_tue")
-    jq.run_daily(job_league_monday, time=dtime(9, 0, tzinfo=TEHRAN), days=(0,), name="league_mon")
+    if jq is None:
+        log.error("job_queue is None! APScheduler missing. continuing without scheduler...")
+    def _safe_daily(fn, tm, **kw):
+        try:
+            if jq is None:
+                log.warning(f"skip schedule {getattr(fn,'__name__',str(fn))} (no job_queue)")
+                return
+            jq.run_daily(fn, time=tm, **kw)
+        except Exception as e:
+            log.error(f"schedule {getattr(fn,'__name__',str(fn))} failed: {e}")
+    _safe_daily(job_analysis_morning, dtime(8, 30, tzinfo=TEHRAN), name="analysis_morning")
+    _safe_daily(job_week_forecast, dtime(9, 0, tzinfo=TEHRAN), days=(5,), name="week_forecast")
+    _safe_daily(job_price_morning, dtime(11, 45, tzinfo=TEHRAN), name="price_morning")
+    _safe_daily(job_tip_noon, dtime(13, 0, tzinfo=TEHRAN), name="tip_noon")
+    _safe_daily(job_wed_compare, dtime(17, 0, tzinfo=TEHRAN), days=(2,), name="wed_compare")
+    _safe_daily(job_thu_best, dtime(18, 0, tzinfo=TEHRAN), days=(3,), name="thu_best")
+    _safe_daily(job_fri_summary, dtime(18, 30, tzinfo=TEHRAN), days=(4,), name="fri_summary")
+    _safe_daily(job_duel_1930, dtime(19, 30, tzinfo=TEHRAN), name="duel_1930")
+    _safe_daily(job_analysis_night, dtime(20, 0, tzinfo=TEHRAN), name="analysis_night")
+    _safe_daily(job_price_night, dtime(21, 0, tzinfo=TEHRAN), name="price_night")
+    _safe_daily(job_guess_answer, dtime(22, 0, tzinfo=TEHRAN), name="guess_answer")
+    _safe_daily(job_stats, dtime(23, 0, tzinfo=TEHRAN), name="stats")
+    _safe_daily(job_meme, dtime(12, 0, tzinfo=TEHRAN), days=(5,), name="meme_sat")
+    _safe_daily(job_budget_card, dtime(18, 0, tzinfo=TEHRAN), days=(1,), name="budget_tue")
+    _safe_daily(job_league_monday, dtime(9, 0, tzinfo=TEHRAN), days=(0,), name="league_mon")
     # --- V12: طلا/ارز ظهر+شب ---
-    jq.run_daily(job_finance_morning, time=dtime(12, 15, tzinfo=TEHRAN), name="finance_morning")
-    jq.run_daily(job_finance_night, time=dtime(21, 30, tzinfo=TEHRAN), name="finance_night")
+    _safe_daily(job_finance_morning, dtime(12, 15, tzinfo=TEHRAN), name="finance_morning")
+    _safe_daily(job_finance_night, dtime(21, 30, tzinfo=TEHRAN), name="finance_night")
     # --- V12: روزی ۵ خبر خودرویی (فقط خودرو/اقتصاد خودرو) ---
-    jq.run_daily(job_carnews, time=dtime(10, 0, tzinfo=TEHRAN), name="carnews_1")
-    jq.run_daily(job_carnews, time=dtime(12, 30, tzinfo=TEHRAN), name="carnews_2")
-    jq.run_daily(job_carnews, time=dtime(15, 0, tzinfo=TEHRAN), name="carnews_3")
-    jq.run_daily(job_carnews, time=dtime(17, 30, tzinfo=TEHRAN), name="carnews_4")
-    jq.run_daily(job_carnews, time=dtime(19, 0, tzinfo=TEHRAN), name="carnews_5")
+    _safe_daily(job_carnews, dtime(10, 0, tzinfo=TEHRAN), name="carnews_1")
+    _safe_daily(job_carnews, dtime(12, 30, tzinfo=TEHRAN), name="carnews_2")
+    _safe_daily(job_carnews, dtime(15, 0, tzinfo=TEHRAN), name="carnews_3")
+    _safe_daily(job_carnews, dtime(17, 30, tzinfo=TEHRAN), name="carnews_4")
+    _safe_daily(job_carnews, dtime(19, 0, tzinfo=TEHRAN), name="carnews_5")
     # --- V12: معرفی ربات تو کانال (رفع گیجی بیننده) ---
-    jq.run_daily(job_bot_promo, time=dtime(9, 0, tzinfo=TEHRAN), name="bot_promo_morning")
-    jq.run_daily(job_bot_promo, time=dtime(18, 0, tzinfo=TEHRAN), name="bot_promo_evening")
-    print("ربات v12 روشن شد")
-    app.run_polling()
+    _safe_daily(job_bot_promo, dtime(9, 0, tzinfo=TEHRAN), name="bot_promo_morning")
+    _safe_daily(job_bot_promo, dtime(18, 0, tzinfo=TEHRAN), name="bot_promo_evening")
+    async def _on_error(u, c):
+        try:
+            log.error(f"telegram error: {c.error}")
+        except Exception:
+            pass
+    try:
+        app.add_error_handler(_on_error)
+    except Exception:
+        pass
+    print("ربات v13 FIXED روشن شد", flush=True)
+    app.run_polling(drop_pending_updates=True)
 
 if __name__ == "__main__":
     main()
